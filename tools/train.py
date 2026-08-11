@@ -11,7 +11,10 @@ import argparse
 import torch
 import torch.nn as nn
 import torch.optim as optim
+import torch.distributed as dist
 import torch.backends.cudnn as cudnn
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data.distributed import DistributedSampler
 from tensorboardX import SummaryWriter
 from torch.utils.data import DataLoader
 import sys
@@ -48,6 +51,17 @@ def main():
     logger.info(pprint.pformat(config))
 
     device = utils.get_device(config)
+
+    # torchrun sets WORLD_SIZE; a single-process run leaves it unset.
+    world_size = int(os.environ.get('WORLD_SIZE', 1))
+    is_dist = world_size > 1
+    if is_dist:
+        # 'tpu_dist' is registered by torch_tpu, which get_device() imported.
+        dist.init_process_group(backend='tpu_dist' if device.type == 'tpu' else 'nccl')
+        rank = dist.get_rank()
+    else:
+        rank = 0
+
     if device.type == 'cuda':
         cudnn.benchmark = config.CUDNN.BENCHMARK
         cudnn.determinstic = config.CUDNN.DETERMINISTIC
@@ -63,7 +77,10 @@ def main():
     }
 
     gpus = list(config.GPUS)
-    if device.type == 'cuda':
+    if is_dist:
+        # DDP takes no device_ids on TPU: each process owns exactly one chip.
+        model = DDP(model.to(device))
+    elif device.type == 'cuda':
         model = nn.DataParallel(model, device_ids=gpus).cuda()
     else:
         model = model.to(device)
@@ -100,11 +117,14 @@ def main():
         )
     dataset_type = get_dataset(config)
 
+    train_dataset = dataset_type(config, is_train=True)
+    train_sampler = DistributedSampler(train_dataset) if is_dist else None
+
     train_loader = DataLoader(
-        dataset=dataset_type(config,
-                             is_train=True),
+        dataset=train_dataset,
         batch_size=config.TRAIN.BATCH_SIZE_PER_GPU*len(gpus),
-        shuffle=config.TRAIN.SHUFFLE,
+        shuffle=config.TRAIN.SHUFFLE and train_sampler is None,
+        sampler=train_sampler,
         num_workers=config.WORKERS,
         pin_memory=config.PIN_MEMORY)
 
@@ -119,32 +139,43 @@ def main():
 
     for epoch in range(last_epoch, config.TRAIN.END_EPOCH):
         lr_scheduler.step()
+        if train_sampler is not None:
+            train_sampler.set_epoch(epoch)
 
         function.train(config, train_loader, model, criterion,
                        optimizer, epoch, writer_dict)
 
-        # evaluate
-        nme, predictions = function.validate(config, val_loader, model,
-                                             criterion, epoch, writer_dict)
+        # Evaluate on one rank against the undivided val set: the ranks hold
+        # identical weights after DDP's gradient all-reduce, so sharding the
+        # val set and reducing the metric would only restate the same number.
+        if rank == 0:
+            nme, predictions = function.validate(config, val_loader,
+                                                 getattr(model, 'module', model),
+                                                 criterion, epoch, writer_dict)
 
-        is_best = nme < best_nme
-        best_nme = min(nme, best_nme)
+            is_best = nme < best_nme
+            best_nme = min(nme, best_nme)
 
-        logger.info('=> saving checkpoint to {}'.format(final_output_dir))
-        print("best:", is_best)
-        utils.save_checkpoint(
-            {"state_dict": model,
-             "epoch": epoch + 1,
-             "best_nme": best_nme,
-             "optimizer": optimizer.state_dict(),
-             }, predictions, is_best, final_output_dir, 'checkpoint_{}.pth'.format(epoch))
+            logger.info('=> saving checkpoint to {}'.format(final_output_dir))
+            print("best:", is_best)
+            utils.save_checkpoint(
+                {"state_dict": model,
+                 "epoch": epoch + 1,
+                 "best_nme": best_nme,
+                 "optimizer": optimizer.state_dict(),
+                 }, predictions, is_best, final_output_dir, 'checkpoint_{}.pth'.format(epoch))
+        if is_dist:
+            dist.barrier()
 
-    final_model_state_file = os.path.join(final_output_dir,
-                                          'final_state.pth')
-    logger.info('saving final model state to {}'.format(
-        final_model_state_file))
-    torch.save(getattr(model, 'module', model).state_dict(), final_model_state_file)
-    writer_dict['writer'].close()
+    if rank == 0:
+        final_model_state_file = os.path.join(final_output_dir,
+                                              'final_state.pth')
+        logger.info('saving final model state to {}'.format(
+            final_model_state_file))
+        torch.save(getattr(model, 'module', model).state_dict(), final_model_state_file)
+        writer_dict['writer'].close()
+    if is_dist:
+        dist.destroy_process_group()
 
 
 if __name__ == '__main__':
