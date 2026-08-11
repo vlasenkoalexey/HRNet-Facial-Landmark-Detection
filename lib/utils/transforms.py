@@ -6,9 +6,30 @@
 
 import cv2
 import torch
-import scipy
-import scipy.misc
 import numpy as np
+from PIL import Image
+
+
+# scipy.misc.imresize / imrotate were removed in SciPy 1.3. Both were implemented
+# on top of PIL and both bytescaled their input to uint8 first, so these
+# reimplementations reproduce the original semantics rather than approximating them.
+def _bytescale(data):
+    if data.dtype == np.uint8:
+        return data
+    cmin, cmax = data.min(), data.max()
+    cscale = cmax - cmin
+    if cscale == 0:
+        cscale = 1
+    return (((data - cmin) * (255.0 / cscale)) + 0.5).clip(0, 255).astype(np.uint8)
+
+
+def imresize(arr, size):
+    return np.array(Image.fromarray(_bytescale(arr)).resize(
+        (int(size[1]), int(size[0])), Image.BILINEAR))
+
+
+def imrotate(arr, angle):
+    return np.array(Image.fromarray(_bytescale(arr)).rotate(angle, Image.BILINEAR))
 
 
 MATCHED_PARTS = {
@@ -175,7 +196,7 @@ def crop(img, center, scale, output_size, rot=0):
             return torch.zeros(output_size[0], output_size[1], img.shape[2]) \
                         if len(img.shape) > 2 else torch.zeros(output_size[0], output_size[1])
         else:
-            img = scipy.misc.imresize(img, [new_ht, new_wd])  # (0-1)-->(0-255)
+            img = imresize(img, [new_ht, new_wd])  # (0-1)-->(0-255)
             center_new[0] = center_new[0] * 1.0 / sf
             center_new[1] = center_new[1] * 1.0 / sf
             scale = scale / sf
@@ -207,9 +228,9 @@ def crop(img, center, scale, output_size, rot=0):
 
     if not rot == 0:
         # Remove padding
-        new_img = scipy.misc.imrotate(new_img, rot)
+        new_img = imrotate(new_img, rot)
         new_img = new_img[pad:-pad, pad:-pad]
-    new_img = scipy.misc.imresize(new_img, output_size)
+    new_img = imresize(new_img, output_size)
     return new_img
 
 
