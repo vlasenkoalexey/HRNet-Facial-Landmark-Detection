@@ -29,6 +29,8 @@ def parse_args():
 
     parser.add_argument('--cfg', help='experiment configuration filename',
                         required=True, type=str)
+    parser.add_argument('--device', help="override cfg.DEVICE ('cuda' | 'tpu' | 'cpu')",
+                        default=None, type=str)
 
     args = parser.parse_args()
     update_config(config, args)
@@ -45,9 +47,11 @@ def main():
     logger.info(pprint.pformat(args))
     logger.info(pprint.pformat(config))
 
-    cudnn.benchmark = config.CUDNN.BENCHMARK
-    cudnn.determinstic = config.CUDNN.DETERMINISTIC
-    cudnn.enabled = config.CUDNN.ENABLED
+    device = utils.get_device(config)
+    if device.type == 'cuda':
+        cudnn.benchmark = config.CUDNN.BENCHMARK
+        cudnn.determinstic = config.CUDNN.DETERMINISTIC
+        cudnn.enabled = config.CUDNN.ENABLED
 
     model = models.get_face_alignment_net(config)
 
@@ -59,10 +63,13 @@ def main():
     }
 
     gpus = list(config.GPUS)
-    model = nn.DataParallel(model, device_ids=gpus).cuda()
+    if device.type == 'cuda':
+        model = nn.DataParallel(model, device_ids=gpus).cuda()
+    else:
+        model = model.to(device)
 
     # loss
-    criterion = torch.nn.MSELoss(size_average=True).cuda()
+    criterion = torch.nn.MSELoss(size_average=True).to(device)
 
     optimizer = utils.get_optimizer(config, model)
     best_nme = 100
@@ -136,7 +143,7 @@ def main():
                                           'final_state.pth')
     logger.info('saving final model state to {}'.format(
         final_model_state_file))
-    torch.save(model.module.state_dict(), final_model_state_file)
+    torch.save(getattr(model, 'module', model).state_dict(), final_model_state_file)
     writer_dict['writer'].close()
 
 

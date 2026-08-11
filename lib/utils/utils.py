@@ -18,6 +18,15 @@ import torch
 import torch.optim as optim
 
 
+def get_device(config):
+    name = config.DEVICE
+    if name.startswith('tpu'):
+        # Importing torch_tpu is what registers the PrivateUse1 'tpu' device --
+        # torch.device('tpu') is invalid until it has run.
+        import torch_tpu  # noqa: F401
+    return torch.device(name)
+
+
 def create_logger(cfg, cfg_name, phase='train'):
     root_output_dir = Path(cfg.OUTPUT_DIR)
     # set up logger
@@ -93,5 +102,7 @@ def save_checkpoint(states, predictions, is_best,
     os.symlink(os.path.join(output_dir, filename), latest_path)
 
     if is_best and 'state_dict' in states.keys():
-        torch.save(states['state_dict'].module, os.path.join(output_dir, 'model_best.pth'))
+        model = states['state_dict']
+        # Only DataParallel wraps the model in .module; the non-CUDA paths hold it directly.
+        torch.save(getattr(model, 'module', model), os.path.join(output_dir, 'model_best.pth'))
 

@@ -44,9 +44,11 @@ def main():
     logger.info(pprint.pformat(args))
     logger.info(pprint.pformat(config))
 
-    cudnn.benchmark = config.CUDNN.BENCHMARK
-    cudnn.determinstic = config.CUDNN.DETERMINISTIC
-    cudnn.enabled = config.CUDNN.ENABLED
+    device = utils.get_device(config)
+    if device.type == 'cuda':
+        cudnn.benchmark = config.CUDNN.BENCHMARK
+        cudnn.determinstic = config.CUDNN.DETERMINISTIC
+        cudnn.enabled = config.CUDNN.ENABLED
 
     config.defrost()
     config.MODEL.INIT_WEIGHTS = False
@@ -54,7 +56,10 @@ def main():
     model = models.get_face_alignment_net(config)
 
     gpus = list(config.GPUS)
-    model = nn.DataParallel(model, device_ids=gpus).cuda()
+    if device.type == 'cuda':
+        model = nn.DataParallel(model, device_ids=gpus).cuda()
+    else:
+        model = model.to(device)
 
     # load model
     state_dict = torch.load(args.model_file)
@@ -62,7 +67,7 @@ def main():
         state_dict = state_dict['state_dict']
         model.load_state_dict(state_dict)
     else:
-        model.module.load_state_dict(state_dict)
+        getattr(model, 'module', model).load_state_dict(state_dict)
 
     dataset_type = get_dataset(config)
 

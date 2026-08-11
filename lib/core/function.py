@@ -59,8 +59,10 @@ def train(config, train_loader, model, critertion, optimizer,
         data_time.update(time.time()-end)
 
         # compute the output
+        device = next(model.parameters()).device
+        inp = inp.to(device, non_blocking=True)
         output = model(inp)
-        target = target.cuda(non_blocking=True)
+        target = target.to(device, non_blocking=True)
 
         loss = critertion(output, target)
 
@@ -124,8 +126,10 @@ def validate(config, val_loader, model, criterion, epoch, writer_dict):
     with torch.no_grad():
         for i, (inp, target, meta) in enumerate(val_loader):
             data_time.update(time.time() - end)
+            device = next(model.parameters()).device
+            inp = inp.to(device, non_blocking=True)
             output = model(inp)
-            target = target.cuda(non_blocking=True)
+            target = target.to(device, non_blocking=True)
 
             score_map = output.data.cpu()
             # loss

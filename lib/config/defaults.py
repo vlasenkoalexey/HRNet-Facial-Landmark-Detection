@@ -17,6 +17,7 @@ _C = CN()
 _C.OUTPUT_DIR = 'output'
 _C.LOG_DIR = 'log'
 _C.GPUS = (0, 1, 2, 4)
+_C.DEVICE = 'cuda'
 _C.WORKERS = 16
 _C.PRINT_FREQ = 20
 _C.AUTO_RESUME = False
@@ -113,6 +114,8 @@ _C.TEST.BATCH_SIZE_PER_GPU = 32
 def update_config(cfg, args):
     cfg.defrost()
     cfg.merge_from_file(args.cfg)
+    if getattr(args, 'device', None):
+        cfg.DEVICE = args.device
     cfg.freeze()
 
 
