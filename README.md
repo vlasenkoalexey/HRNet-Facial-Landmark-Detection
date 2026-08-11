@@ -173,6 +173,10 @@ torchrun --nproc_per_node=4 tools/train.py \
 ````
 `TRAIN.BATCH_SIZE_PER_GPU` is per process, so the global batch is
 `BATCH_SIZE_PER_GPU × nproc_per_node`; scale the learning rate accordingly.
+The `GPUS` config entry applies **only** to the CUDA/DataParallel path, where one loader
+batch is split across `device_ids`. On TPU it is ignored for batch sizing — each process
+loads exactly `BATCH_SIZE_PER_GPU` — so a config inherited from a multi-GPU setup (the
+repo default is `GPUS = (0, 1, 2, 4)`) does not silently inflate the batch.
 The training set is sharded across ranks by `DistributedSampler`; validation and
 checkpointing run on rank 0 against the full validation set, since every rank holds
 identical weights after DDP's gradient all-reduce.

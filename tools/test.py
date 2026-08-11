@@ -58,6 +58,8 @@ def main():
     model = models.get_face_alignment_net(config)
 
     gpus = list(config.GPUS)
+    # Only DataParallel splits one loader batch across devices; see tools/train.py.
+    batch_scale = len(gpus) if device.type == 'cuda' else 1
     if device.type == 'cuda':
         model = nn.DataParallel(model, device_ids=gpus).cuda()
     else:
@@ -79,7 +81,7 @@ def main():
     test_loader = DataLoader(
         dataset=dataset_type(config,
                              is_train=False),
-        batch_size=config.TEST.BATCH_SIZE_PER_GPU*len(gpus),
+        batch_size=config.TEST.BATCH_SIZE_PER_GPU*batch_scale,
         shuffle=False,
         num_workers=config.WORKERS,
         pin_memory=config.PIN_MEMORY

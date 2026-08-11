@@ -77,6 +77,10 @@ def main():
     }
 
     gpus = list(config.GPUS)
+    # DataParallel is the only path that SPLITS one loader batch across devices,
+    # so it is the only one where the loader batch is per-device x count. A single
+    # device loads its own batch; under DDP each rank has its own loader.
+    batch_scale = len(gpus) if (device.type == 'cuda' and not is_dist) else 1
     if is_dist:
         # DDP takes no device_ids on TPU: each process owns exactly one chip.
         model = DDP(model.to(device))
@@ -122,7 +126,7 @@ def main():
 
     train_loader = DataLoader(
         dataset=train_dataset,
-        batch_size=config.TRAIN.BATCH_SIZE_PER_GPU*len(gpus),
+        batch_size=config.TRAIN.BATCH_SIZE_PER_GPU*batch_scale,
         shuffle=config.TRAIN.SHUFFLE and train_sampler is None,
         sampler=train_sampler,
         num_workers=config.WORKERS,
@@ -131,7 +135,7 @@ def main():
     val_loader = DataLoader(
         dataset=dataset_type(config,
                              is_train=False),
-        batch_size=config.TEST.BATCH_SIZE_PER_GPU*len(gpus),
+        batch_size=config.TEST.BATCH_SIZE_PER_GPU*batch_scale,
         shuffle=False,
         num_workers=config.WORKERS,
         pin_memory=config.PIN_MEMORY
