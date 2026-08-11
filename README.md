@@ -135,6 +135,63 @@ python tools/test.py --cfg experiments/wflw/face_alignment_wflw_hrnet_w18.yaml -
 ````
 
  
+## Running on TPU (torch_tpu)
+
+This branch adds a `DEVICE` config key so the same code runs on Google TPU via
+[torch_tpu](https://github.com/google-pytorch/torch_tpu). `DEVICE` defaults to `cuda`, so the
+GPU instructions above are unchanged; pass `--device tpu` (or set `DEVICE: 'tpu'` in the yaml)
+to select TPU.
+
+#### Environment
+Verified on a v6e host with `torch 2.11.0+cpu` + `torch_tpu`. No CUDA is required.
+`scipy` is no longer a dependency on this branch.
+````bash
+pip install -r requirements.txt          # hdf5storage, yacs
+pip install pandas pillow opencv-python-headless tensorboardX
+````
+
+#### Train on a single chip
+````bash
+python tools/train.py --cfg <CONFIG-FILE> --device tpu
+# example:
+python tools/train.py --cfg experiments/300w/face_alignment_300w_hrnet_w18.yaml --device tpu
+````
+Pin a specific chip with `TPU_VISIBLE_DEVICES=<n>`.
+
+#### Train on multiple chips
+Multi-chip training uses PyTorch DDP over torch_tpu's `tpu_dist` backend, one process per chip.
+`nn.DataParallel` is **not** usable on TPU — it is CUDA-only and fails in its scatter primitive.
+Distributed mode activates automatically when `torchrun` sets `WORLD_SIZE > 1`; the
+`singlehost_wrapper` sets `WORLD_SIZE` from the chips visible on the host.
+````bash
+eval $(python -m torch_tpu._internal.distributed.launchers.singlehost_wrapper | sed 's/^/export /')
+torchrun --nproc_per_node=$WORLD_SIZE tools/train.py --cfg <CONFIG-FILE> --device tpu
+# example, 4 chips:
+eval $(python -m torch_tpu._internal.distributed.launchers.singlehost_wrapper | sed 's/^/export /')
+torchrun --nproc_per_node=4 tools/train.py \
+    --cfg experiments/300w/face_alignment_300w_hrnet_w18.yaml --device tpu
+````
+`TRAIN.BATCH_SIZE_PER_GPU` is per process, so the global batch is
+`BATCH_SIZE_PER_GPU × nproc_per_node`; scale the learning rate accordingly.
+The training set is sharded across ranks by `DistributedSampler`; validation and
+checkpointing run on rank 0 against the full validation set, since every rank holds
+identical weights after DDP's gradient all-reduce.
+
+#### Test
+````bash
+python tools/test.py --cfg <CONFIG-FILE> --model-file <MODEL WEIGHT> --device tpu
+````
+
+#### Notes
+* The first training step includes graph compilation and takes noticeably longer than
+  subsequent steps; steady-state timings should be read after a few steps.
+* This model is small relative to a TPU chip, so throughput at small batch sizes is
+  dominated by per-step dispatch overhead rather than compute. Increase
+  `TRAIN.BATCH_SIZE_PER_GPU` before drawing conclusions about performance.
+* `PIN_MEMORY` and `non_blocking=True` are supported on torch_tpu but were measured to
+  make no difference to host-to-device transfer time.
+
+
 ## Other applications of HRNets (codes and models):
 * [Human pose estimation](https://github.com/leoxiaobin/deep-high-resolution-net.pytorch)
 * [Semantic segmentation](https://github.com/HRNet/HRNet-Semantic-Segmentation)

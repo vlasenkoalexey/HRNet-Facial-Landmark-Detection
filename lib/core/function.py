@@ -193,6 +193,8 @@ def inference(config, data_loader, model):
     with torch.no_grad():
         for i, (inp, target, meta) in enumerate(data_loader):
             data_time.update(time.time() - end)
+            device = next(model.parameters()).device
+            inp = inp.to(device, non_blocking=True)
             output = model(inp)
             score_map = output.data.cpu()
             preds = decode_preds(score_map, meta['center'], meta['scale'], [64, 64])

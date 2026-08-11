@@ -28,6 +28,8 @@ def parse_args():
     parser.add_argument('--cfg', help='experiment configuration filename',
                         required=True, type=str)
     parser.add_argument('--model-file', help='model parameters', required=True, type=str)
+    parser.add_argument('--device', help="override cfg.DEVICE ('cuda' | 'tpu' | 'cpu')",
+                        default=None, type=str)
 
     args = parser.parse_args()
     update_config(config, args)
@@ -62,7 +64,10 @@ def main():
         model = model.to(device)
 
     # load model
-    state_dict = torch.load(args.model_file)
+    # Always restore to host first: a checkpoint saved from a TPU run carries
+    # tpu-tagged storages, and torch's unpickler enters a device_module.device()
+    # context that torch_tpu's TpuDeviceModule does not implement.
+    state_dict = torch.load(args.model_file, map_location='cpu')
     if 'state_dict' in state_dict.keys():
         state_dict = state_dict['state_dict']
         model.load_state_dict(state_dict)
